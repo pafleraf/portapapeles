@@ -2,7 +2,21 @@
 
 Gestor de historial del portapapeles para macOS, inspirado en Maccy. Vive en la barra de menús, guarda lo que copias (texto e imágenes) y te deja buscarlo y pegarlo con el teclado.
 
-## Instalar
+## Plataformas
+
+| Sistema | ¿Funciona? |
+|---|---|
+| macOS 13 Ventura o posterior | Sí, en Mac con Apple Silicon o Intel |
+| Windows | No. Es una app nativa de macOS (Swift, AppKit y SwiftUI) |
+| Linux | No |
+| iOS / iPadOS | No. iOS no deja a las apps leer el portapapeles en segundo plano ni pegar en otras apps |
+| Android | No |
+
+En Windows hay un historial del portapapeles integrado: actívalo en Configuración > Sistema > Portapapeles y ábrelo con ⊞ Win + V. En Linux, la mayoría de escritorios tienen un gestor parecido (por ejemplo, el de KDE o la extensión Clipboard Indicator de GNOME).
+
+## Instalar en macOS
+
+Requisitos: macOS 13 o posterior y las herramientas de línea de comandos de Apple. El script compila para la arquitectura del Mac donde se ejecuta, así que la app resultante sirve para ese tipo de Mac.
 
 Descarga el proyecto (botón verde **Code** > **Download ZIP**) y descomprímelo. También puedes hacer doble clic en `Compilar.command`, que hace lo mismo que el paso 2.
 
