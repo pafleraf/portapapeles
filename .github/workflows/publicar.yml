@@ -1,8 +1,10 @@
-# Al subir una etiqueta de versión (por ejemplo v2.0), GitHub compila la app
-# en un Mac y la publica como descarga en la página de Releases.
+# Al publicar una versión en la página Releases de GitHub (o al subir una etiqueta
+# v2.0, v2.1…), GitHub compila la app en un Mac y la adjunta como descarga.
 name: Publicar versión
 
 on:
+  release:
+    types: [published]
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -19,17 +21,25 @@ jobs:
       - name: Compilar (Apple Silicon + Intel)
         run: bash compilar.sh --zip
 
-      - name: Publicar en Releases
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Adjuntar a la versión publicada
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" build/Portapapeles.zip --clobber
+
+      - name: Crear la versión desde una etiqueta
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Si la versión ya existe (se creó desde la web), la sube el otro paso.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && exit 0
           gh release create "$GITHUB_REF_NAME" build/Portapapeles.zip \
             --title "Portapapeles $GITHUB_REF_NAME" \
             --notes "App compilada. Descomprime el zip y mueve Portapapeles a Aplicaciones. Como no está firmada por Apple, la primera vez abre la app con clic derecho > Abrir."
 
       - name: Guardar como artefacto (ejecución manual)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: Portapapeles

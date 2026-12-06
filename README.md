@@ -84,7 +84,7 @@ Pon nombre a un elemento (⌥R o clic derecho > Poner nombre) para tenerlo siemp
 
 ## Publicar una versión
 
-Al subir una etiqueta (`git tag v2.0 && git push --tags`), GitHub compila la app para Apple Silicon e Intel y la publica en Releases.
+Al publicar una versión nueva en la página Releases de GitHub (o al subir una etiqueta como `v2.1`), GitHub compila la app para Apple Silicon e Intel y la publica en Releases.
 
 ## Estructura
 
