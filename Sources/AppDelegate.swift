@@ -1,15 +1,15 @@
 import AppKit
-import Carbon
-import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let store = HistoryStore()
-    lazy var monitor = ClipboardMonitor(store: store)
-    lazy var panel = PanelController(store: store, monitor: monitor)
+    let settings = AppSettings.shared
+    lazy var store = HistoryStore(settings: settings)
+    lazy var monitor = ClipboardMonitor(store: store, settings: settings)
+    lazy var panel = PanelController(store: store, monitor: monitor, settings: settings)
+    lazy var settingsWindow = SettingsWindowController(store: store)
 
     private var statusItem: NSStatusItem!
-    private var hotKey: HotKey?
     private let menu = NSMenu()
+    private var expiryTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -23,20 +23,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
 
         monitor.start()
+        panel.openSettings = { [weak self] in self?.settingsWindow.show() }
 
-        // ⇧⌘C abre y cierra el historial
-        hotKey = HotKey(keyCode: UInt32(kVK_ANSI_C),
-                        modifiers: UInt32(cmdKey | shiftKey)) { [weak self] in
-            self?.panel.toggle()
+        HotKeyCenter.shared.action = { [weak self] in self?.panel.toggle() }
+        if !HotKeyCenter.shared.registerFromSettings() {
+            showAlert("El atajo \(settings.hotKeyDisplay) no está disponible",
+                      "Lo usa otra app o el sistema. Elige otro en Ajustes.")
+            settingsWindow.show()
+        }
+
+        // Caducidad: se revisa cada minuto.
+        let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.store.purgeExpired() }
+        RunLoop.main.add(t, forMode: .common)
+        expiryTimer = t
+
+        if let problem = store.loadProblem {
+            showAlert("Aviso sobre el historial", problem)
         }
 
         // Si falta el permiso para pegar, macOS muestra su aviso al arrancar.
-        if Prefs.autoPaste && !Paster.isTrusted {
+        if settings.autoPaste && !Paster.isTrusted {
             Paster.requestAccess()
         }
     }
 
-    // Clic izquierdo: historial. Clic derecho (o ctrl+clic): menú de opciones.
+    func applicationWillTerminate(_ notification: Notification) {
+        store.flush()
+    }
+
+    // Clic izquierdo: historial. Clic derecho (o ctrl+clic): menú.
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
@@ -53,39 +68,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let open = addItem("Abrir historial", #selector(openHistory))
-        open.keyEquivalent = "c"
-        open.keyEquivalentModifierMask = [.command, .shift]
-
+        addItem("Abrir historial (\(settings.hotKeyDisplay))", #selector(openHistory))
         menu.addItem(.separator())
-
         addItem("Pausar captura", #selector(togglePause)).state = monitor.paused ? .on : .off
-        addItem("Pegar automáticamente al elegir", #selector(toggleAutoPaste)).state = Prefs.autoPaste ? .on : .off
-
-        let sizeItem = NSMenuItem(title: "Tamaño del historial", action: nil, keyEquivalent: "")
-        let sizeMenu = NSMenu()
-        for n in [50, 100, 200, 500, 1000] {
-            let item = NSMenuItem(title: "\(n) elementos", action: #selector(setSize(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = n
-            item.state = store.maxItems == n ? .on : .off
-            sizeMenu.addItem(item)
-        }
-        sizeItem.submenu = sizeMenu
-        menu.addItem(sizeItem)
-
-        addItem("Abrir al iniciar sesión", #selector(toggleLogin)).state =
-            SMAppService.mainApp.status == .enabled ? .on : .off
-
-        if Paster.isTrusted {
-            addItem("Permiso de Accesibilidad: concedido", #selector(askAccessibility)).isEnabled = false
-        } else {
+        if !Paster.isTrusted {
             addItem("⚠️ Falta permiso para pegar: activarlo…", #selector(askAccessibility))
         }
-
         menu.addItem(.separator())
+        let prefs = addItem("Ajustes…", #selector(openSettings))
+        prefs.keyEquivalent = ","
         addItem("Borrar historial…", #selector(clearHistory))
-        addItem("Mostrar carpeta de datos", #selector(showDataFolder))
         menu.addItem(.separator())
         addItem("Salir", #selector(quit)).keyEquivalent = "q"
     }
@@ -98,28 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    // MARK: - Acciones del menú
-
     @objc private func openHistory() { panel.show() }
-
     @objc private func togglePause() { monitor.paused.toggle() }
-
-    @objc private func toggleAutoPaste() { Prefs.autoPaste.toggle() }
-
-    @objc private func setSize(_ sender: NSMenuItem) { store.maxItems = sender.tag }
-
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            showAlert("No se pudo cambiar el inicio automático",
-                      "Mueve la app a la carpeta Aplicaciones y vuelve a intentarlo.\n\n\(error.localizedDescription)")
-        }
-    }
+    @objc private func openSettings() { settingsWindow.show() }
 
     @objc private func askAccessibility() {
         Paster.requestAccess()
@@ -129,17 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func clearHistory() {
         let alert = NSAlert()
         alert.messageText = "¿Borrar el historial?"
-        alert.informativeText = "Los elementos fijados se conservan."
+        alert.informativeText = "Los elementos fijados y los fragmentos con nombre se conservan."
         alert.addButton(withTitle: "Borrar")
         alert.addButton(withTitle: "Cancelar")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             store.clearUnpinned()
         }
-    }
-
-    @objc private func showDataFolder() {
-        NSWorkspace.shared.activateFileViewerSelecting([store.folder])
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

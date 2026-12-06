@@ -1,6 +1,6 @@
 # Portapapeles
 
-Gestor de historial del portapapeles para macOS, inspirado en Maccy. Vive en la barra de menús, guarda lo que copias (texto e imágenes) y te deja buscarlo y pegarlo con el teclado.
+Gestor de historial del portapapeles para macOS, inspirado en [Maccy](https://maccy.app). Vive en la barra de menús, guarda lo que copias con su formato (texto, texto con formato, imágenes y archivos) y te deja buscarlo y pegarlo con el teclado donde tenías el cursor.
 
 ## Plataformas
 
@@ -16,51 +16,88 @@ En Windows hay un historial del portapapeles integrado: actívalo en Configuraci
 
 ## Instalar en macOS
 
-Requisitos: macOS 13 o posterior y las herramientas de línea de comandos de Apple. El script compila para la arquitectura del Mac donde se ejecuta, así que la app resultante sirve para ese tipo de Mac.
+### Opción 1: descargar la app compilada
 
-Descarga el proyecto (botón verde **Code** > **Download ZIP**) y descomprímelo. También puedes hacer doble clic en `Compilar.command`, que hace lo mismo que el paso 2.
+En la página [Releases](../../releases) descarga `Portapapeles.zip`, descomprímelo y mueve la app a Aplicaciones. Como no está firmada por Apple, la primera vez ábrela con **clic derecho > Abrir** y confirma.
+
+### Opción 2: compilarla tú
+
+Necesitas las herramientas de línea de comandos de Apple. El script compila para el tipo de Mac donde se ejecuta (Apple Silicon o Intel).
 
 1. Si nunca has compilado nada en este Mac, instala las herramientas de Apple (no hace falta Xcode completo):
    ```
    xcode-select --install
    ```
-2. Abre Terminal en esta carpeta y ejecuta:
+2. Descarga el proyecto (botón verde **Code** > **Download ZIP**), descomprímelo y haz doble clic en `Compilar.command`. También puedes ejecutar en Terminal, dentro de la carpeta:
    ```
    bash compilar.sh --instalar
    ```
-   La app queda en /Applications y aparece un icono de portapapeles en la barra de menús.
-3. La primera vez que elijas un elemento, macOS pedirá permiso de **Accesibilidad**. Es lo que permite pegar automáticamente en la app donde estabas. Actívalo en Ajustes del Sistema > Privacidad y seguridad > Accesibilidad > Portapapeles. Sin ese permiso la app funciona igual, pero solo copia y tienes que pegar tú con ⌘V.
+   La app queda en Aplicaciones y aparece un icono de portapapeles en la barra de menús.
 
-Cada vez que recompilas, la firma de la app cambia y el permiso anterior deja de valer. El script lo borra solo y macOS lo vuelve a pedir: actívalo de nuevo.
+La primera vez, el script crea en tu Llavero un certificado llamado "Portapapeles Firma Local" para firmar la app siempre igual. Así macOS no vuelve a pedir permisos en cada compilación. Puede que te pida la contraseña de tu Mac para permitir que `codesign` lo use: elige **Permitir siempre**.
+
+### Permisos
+
+- **Accesibilidad**: necesario para pegar automáticamente en la app donde estabas. Ajustes del Sistema > Privacidad y seguridad > Accesibilidad > Portapapeles. Sin él, la app solo copia y pegas tú con ⌘V.
+- **Llavero**: la clave que cifra el historial se guarda ahí. Si macOS pregunta si Portapapeles puede usarla, elige **Permitir siempre**.
 
 ## Uso
 
 | Tecla | Acción |
 |---|---|
-| ⇧⌘C | Abrir o cerrar el historial (desde cualquier app) |
-| Escribir | Buscar |
+| ⇧⌘C | Abrir o cerrar el historial (se puede cambiar en Ajustes) |
+| Escribir | Buscar en el texto, el nombre o la app de origen |
 | ↑ ↓ | Moverse por la lista |
-| ↩ | Pegar en la app anterior |
+| ↩ | Pegar (con formato, o sin él si lo cambias en Ajustes) |
+| ⇧↩ | Pegar al revés: sin formato, o con formato |
 | ⌥↩ | Solo copiar, sin pegar |
 | ⌘1 … ⌘9 | Pegar directamente ese elemento |
-| ⌥P | Fijar o desfijar (los fijados salen arriba y no se borran) |
+| ⇥ o ⌘clic | Marcar varios elementos; ↩ los pega juntos, uno por línea |
+| ⌥R | Poner nombre (se convierte en fragmento fijado) |
+| ⌥P | Fijar o desfijar |
 | ⌥⌫ | Borrar el elemento |
-| Esc | Cerrar |
+| ⌘, | Ajustes |
+| Esc | Quitar las marcas o cerrar |
 
-Clic izquierdo en el icono abre el historial. Clic derecho abre las opciones: pausar la captura, tamaño del historial, pegado automático, abrir al iniciar sesión y borrar el historial.
+Clic izquierdo en el icono de la barra de menús abre el historial. Clic derecho abre el menú: pausar la captura, ajustes, borrar el historial y salir.
+
+En la lista, "Aa" indica que el elemento tiene formato. El panel derecho muestra la vista previa completa, con su formato.
+
+### Fragmentos
+
+Pon nombre a un elemento (⌥R o clic derecho > Poner nombre) para tenerlo siempre a mano: queda fijado arriba, no caduca y lo encuentras buscando por su nombre. Útil para textos que pegas a menudo.
+
+## Ajustes
+
+- Atajo para abrir el historial.
+- Abrir al iniciar sesión.
+- Pegar automáticamente, y si ↩ pega con o sin formato.
+- Número de elementos guardados, tamaño máximo por elemento y borrado automático de lo no fijado (1 hora a 30 días).
+- Apps ignoradas: lo que copies en ellas no se guarda. Vienen incluidos los gestores de contraseñas más comunes.
 
 ## Privacidad
 
-Todo se guarda en tu Mac, en `~/Library/Application Support/Portapapeles`. No hay conexión a internet. Se ignora lo que los gestores de contraseñas marcan como oculto o temporal.
+- Todo se queda en tu Mac, en `~/Library/Application Support/Portapapeles`. La app no se conecta a internet.
+- El historial está cifrado (AES-GCM) con una clave guardada en el Llavero.
+- No guarda lo que los gestores de contraseñas marcan como oculto o temporal, ni lo que copies en las apps ignoradas.
+- Si trabajas con datos sensibles (por ejemplo, de pacientes), añade el programa correspondiente a las apps ignoradas o activa el borrado automático.
 
-El texto se guarda y se pega sin formato.
+## Publicar una versión
+
+Al subir una etiqueta (`git tag v2.0 && git push --tags`), GitHub compila la app para Apple Silicon e Intel y la publica en Releases.
 
 ## Estructura
 
-- `Sources/AppDelegate.swift`: icono de la barra de menús, menú de opciones y atajo global
-- `Sources/ClipboardMonitor.swift`: vigila el portapapeles
-- `Sources/HistoryStore.swift`: historial, guardado en disco y filtros
-- `Sources/PanelController.swift`: ventana flotante y teclado
-- `Sources/HistoryView.swift`: interfaz (SwiftUI)
-- `Sources/HotKey.swift`: atajo ⇧⌘C
-- `Sources/Paster.swift`: simula ⌘V
+| Archivo | Qué hace |
+|---|---|
+| `Sources/AppDelegate.swift` | Icono de la barra de menús, menú y arranque |
+| `Sources/ClipboardMonitor.swift` | Vigila el portapapeles y captura todos los formatos |
+| `Sources/HistoryStore.swift` | Historial, guardado cifrado, migración y límites |
+| `Sources/Vault.swift` | Cifrado y clave en el Llavero |
+| `Sources/Models.swift` | Estructuras de datos |
+| `Sources/AppSettings.swift` | Preferencias |
+| `Sources/PanelController.swift` | Ventana flotante y teclado |
+| `Sources/HistoryView.swift` | Lista y vista previa (SwiftUI) |
+| `Sources/SettingsView.swift` | Ventana de ajustes y grabador de atajos |
+| `Sources/HotKey.swift` | Atajo global |
+| `Sources/Paster.swift` | Devuelve el foco y simula ⌘V |

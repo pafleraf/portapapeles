@@ -1,0 +1,36 @@
+# Al subir una etiqueta de versión (por ejemplo v2.0), GitHub compila la app
+# en un Mac y la publica como descarga en la página de Releases.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar (Apple Silicon + Intel)
+        run: bash compilar.sh --zip
+
+      - name: Publicar en Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/Portapapeles.zip \
+            --title "Portapapeles $GITHUB_REF_NAME" \
+            --notes "App compilada. Descomprime el zip y mueve Portapapeles a Aplicaciones. Como no está firmada por Apple, la primera vez abre la app con clic derecho > Abrir."
+
+      - name: Guardar como artefacto (ejecución manual)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Portapapeles
+          path: build/Portapapeles.zip

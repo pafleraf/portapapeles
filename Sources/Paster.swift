@@ -55,7 +55,7 @@ enum Paster {
         let alert = NSAlert()
         alert.messageText = "Falta un permiso para pegar automáticamente"
         alert.informativeText = """
-        El texto ya está copiado: puedes pegarlo con ⌘V.
+        El contenido ya está copiado: puedes pegarlo con ⌘V.
 
         Para que se pegue solo donde tenías el cursor, activa Portapapeles en \
         Ajustes del Sistema > Privacidad y seguridad > Accesibilidad.

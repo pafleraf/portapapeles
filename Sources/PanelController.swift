@@ -6,6 +6,10 @@ final class PanelState: ObservableObject {
         didSet { if query != oldValue { selection = 0 } }
     }
     @Published var selection = 0
+    /// Elementos marcados para pegarlos juntos, en el orden en que se marcaron.
+    @Published var marked: [UUID] = []
+    /// Última posición del ratón: si no cambia, el paso por encima de una fila es por desplazamiento, no por el ratón.
+    var lastMouse: NSPoint = .zero
 }
 
 /// Ventana sin bordes que acepta teclado.
@@ -17,18 +21,28 @@ final class KeyPanel: NSPanel {
 final class PanelController: NSObject, NSWindowDelegate {
     private let store: HistoryStore
     private let monitor: ClipboardMonitor
+    private let settings: AppSettings
     let state = PanelState()
+    var openSettings: (() -> Void)?
 
     private let panel: KeyPanel
     private var keyMonitor: Any?
     private var previousApp: NSRunningApplication?
     private var isHiding = false
-    private let size = NSSize(width: 440, height: 480)
 
-    init(store: HistoryStore, monitor: ClipboardMonitor) {
+    static let listWidth: CGFloat = 440
+    static let previewWidth: CGFloat = 340
+    static let height: CGFloat = 500
+
+    private var size: NSSize {
+        NSSize(width: Self.listWidth + (settings.showPreview ? Self.previewWidth : 0), height: Self.height)
+    }
+
+    init(store: HistoryStore, monitor: ClipboardMonitor, settings: AppSettings) {
         self.store = store
         self.monitor = monitor
-        panel = KeyPanel(contentRect: NSRect(origin: .zero, size: size),
+        self.settings = settings
+        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.listWidth, height: Self.height),
                          styleMask: [.borderless],
                          backing: .buffered,
                          defer: true)
@@ -43,23 +57,27 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
     }
 
-    var isVisible: Bool { panel.isVisible }
+    var visibleItems: [ClipItem] { HistoryFilter.apply(store.items, query: state.query) }
 
     func toggle() {
         panel.isVisible ? hide(activatePrevious: true) : show()
     }
 
-    func show() {
+    func show(keepQuery: Bool = false) {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApp = front
         }
-        state.query = ""
-        state.selection = 0
-
-        let view = HistoryView(store: store, state: state) { [weak self] item, paste in
-            self?.choose(item, paste: paste)
+        if !keepQuery {
+            state.query = ""
+            state.selection = 0
+            state.marked = []
         }
+        state.lastMouse = NSEvent.mouseLocation
+
+        let view = HistoryView(store: store, state: state, settings: settings,
+                               onChoose: { [weak self] item, mode in self?.choose(item, mode: mode) },
+                               onRename: { [weak self] item in self?.rename(item) })
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(origin: .zero, size: size)
         panel.contentView = hosting
@@ -87,15 +105,30 @@ final class PanelController: NSObject, NSWindowDelegate {
         hide(activatePrevious: false)
     }
 
-    // MARK: - Elegir un elemento
+    // MARK: - Elegir
 
-    private func choose(_ item: ClipItem, paste: Bool) {
-        store.writeToPasteboard(item)
+    enum ChooseMode {
+        case pasteDefault     // ↩
+        case pasteAlternate   // ⇧↩: lo contrario del ajuste (con/sin formato)
+        case copyOnly         // ⌥↩
+    }
+
+    private func choose(_ item: ClipItem, mode: ChooseMode) {
+        // Si hay elementos marcados, se pegan todos juntos.
+        let marked = state.marked.compactMap { id in store.items.first { $0.id == id } }
+        let ok: Bool
+        if !marked.isEmpty {
+            ok = store.writeToPasteboard(joined: marked)
+        } else {
+            let formatted = mode == .pasteAlternate ? !settings.pasteFormatted : settings.pasteFormatted
+            ok = store.writeToPasteboard(item, formatted: formatted)
+            store.bump(item)
+        }
         monitor.ignoreCurrentChange()
-        store.bump(item)
+        guard ok else { NSSound.beep(); return }
 
         let target = previousApp
-        let shouldPaste = paste && Prefs.autoPaste
+        let shouldPaste = mode != .copyOnly && settings.autoPaste
 
         if shouldPaste && !Paster.isTrusted {
             hide(activatePrevious: false)
@@ -103,11 +136,35 @@ final class PanelController: NSObject, NSWindowDelegate {
             target?.activate(options: [])
             return
         }
-
         hide(activatePrevious: !shouldPaste)
-        if shouldPaste {
-            Paster.paste(into: target)
+        if shouldPaste { Paster.paste(into: target) }
+    }
+
+    private func toggleMark(_ item: ClipItem) {
+        if let i = state.marked.firstIndex(of: item.id) {
+            state.marked.remove(at: i)
+        } else {
+            state.marked.append(item.id)
         }
+    }
+
+    func rename(_ item: ClipItem) {
+        hide(activatePrevious: false)
+        let alert = NSAlert()
+        alert.messageText = "Nombre del fragmento"
+        alert.informativeText = "Con nombre, el elemento queda fijado y puedes buscarlo por ese nombre. Déjalo vacío para quitarlo."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = item.name ?? ""
+        field.placeholderString = "Por ejemplo: Consentimiento biológico"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Guardar")
+        alert.addButton(withTitle: "Cancelar")
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.rename(item, to: field.stringValue)
+        }
+        show(keepQuery: true)
     }
 
     // MARK: - Teclado
@@ -127,45 +184,60 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// Devuelve true si la tecla se ha gestionado aquí.
     private func handle(_ event: NSEvent) -> Bool {
-        let items = HistoryFilter.apply(store.items, query: state.query)
+        let items = visibleItems
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let selected: ClipItem? = items.indices.contains(state.selection) ? items[state.selection] : nil
 
         switch event.keyCode {
-        case 53: // Esc
-            hide(activatePrevious: true)
+        case 53: // Esc: primero quita las marcas; si no hay, cierra
+            if state.marked.isEmpty { hide(activatePrevious: true) } else { state.marked = [] }
             return true
-        case 125: // Flecha abajo
+        case 125: // ↓
             if !items.isEmpty { state.selection = min(state.selection + 1, items.count - 1) }
             return true
-        case 126: // Flecha arriba
+        case 126: // ↑
             state.selection = max(state.selection - 1, 0)
             return true
-        case 36, 76: // Intro
-            if let selected { choose(selected, paste: !flags.contains(.option)) }
-            return true
-        case 51 where flags.contains(.option): // ⌥⌫ borra el elemento
+        case 36, 76: // ↩
             if let selected {
+                let mode: ChooseMode = flags.contains(.option) ? .copyOnly
+                    : flags.contains(.shift) ? .pasteAlternate : .pasteDefault
+                choose(selected, mode: mode)
+            }
+            return true
+        case 48: // ⇥ marca o desmarca y baja
+            if let selected {
+                toggleMark(selected)
+                if state.selection < items.count - 1 { state.selection += 1 }
+            }
+            return true
+        case 51 where flags.contains(.option): // ⌥⌫ borra
+            if let selected {
+                state.marked.removeAll { $0 == selected.id }
                 store.delete(selected)
-                let remaining = HistoryFilter.apply(store.items, query: state.query).count
+                let remaining = visibleItems.count
                 state.selection = max(0, min(state.selection, remaining - 1))
             }
             return true
-        default:
-            break
-        }
-
-        // ⌥P fija o desfija. Se usa keyCode 35 (tecla P) porque ⌥P escribe "π".
-        if event.keyCode == 35 && flags.contains(.option) {
+        case 35 where flags.contains(.option): // ⌥P fija (keyCode, porque ⌥P escribe "π")
             if let selected { store.togglePin(selected) }
             return true
+        case 15 where flags.contains(.option): // ⌥R nombre
+            if let selected { DispatchQueue.main.async { self.rename(selected) } }
+            return true
+        case 43 where flags.contains(.command): // ⌘, ajustes
+            hide(activatePrevious: false)
+            openSettings?()
+            return true
+        default:
+            break
         }
 
         // ⌘1 … ⌘9 pegan directamente
         if flags.contains(.command),
            let ch = event.charactersIgnoringModifiers,
            let n = Int(ch), (1...9).contains(n) {
-            if items.indices.contains(n - 1) { choose(items[n - 1], paste: true) }
+            if items.indices.contains(n - 1) { choose(items[n - 1], mode: .pasteDefault) }
             return true
         }
         return false
@@ -183,5 +255,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
         origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
         panel.setFrameOrigin(origin)
+    }
+}
+
+enum HistoryFilter {
+    /// Fijados primero, luego el resto en orden de uso. Busca en el nombre, el texto y la app de origen.
+    static func apply(_ items: [ClipItem], query: String) -> [ClipItem] {
+        let ordered = items.filter { $0.pinned } + items.filter { !$0.pinned }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return ordered }
+        return ordered.filter {
+            ($0.name ?? "").localizedCaseInsensitiveContains(q)
+                || $0.searchText.localizedCaseInsensitiveContains(q)
+                || ($0.sourceApp ?? "").localizedCaseInsensitiveContains(q)
+        }
     }
 }
