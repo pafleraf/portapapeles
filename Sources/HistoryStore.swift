@@ -17,7 +17,10 @@ final class HistoryStore: ObservableObject {
     private var legacyFile: URL { folder.appendingPathComponent("historial.json") }
     private var legacyImages: URL { folder.appendingPathComponent("imagenes", isDirectory: true) }
 
-    static let currentVersion = 2
+    static let currentVersion = 3
+    private static let searchBlobName = "search.bin"
+    /// Por debajo de esta longitud el título ya contiene todo el texto y no hace falta archivo de búsqueda.
+    private static let titleLimit = 300
 
     private var key: SymmetricKey?
     /// Si no hay clave (Llavero inaccesible) todo se guarda solo en memoria.
@@ -60,6 +63,7 @@ final class HistoryStore: ObservableObject {
                     ])
                 }
                 items = file.items
+                if moveSearchTextsOutOfIndex() { saveNow() }
             } catch {
                 let backup = backupDamagedFile()
                 loadProblem = """
@@ -72,6 +76,22 @@ final class HistoryStore: ObservableObject {
             migrateFromV1()
         }
         purgeExpired()
+    }
+
+    /// Versión 2 → 3: el texto de búsqueda salía en el índice y estaba siempre en memoria.
+    /// Ahora va en un archivo cifrado por elemento y solo se carga al abrir el historial.
+    private func moveSearchTextsOutOfIndex() -> Bool {
+        var changed = false
+        for i in items.indices {
+            guard let text = items[i].searchText else { continue }
+            if text.count > Self.titleLimit {
+                writeBlob(Data(text.utf8), item: items[i].id, name: Self.searchBlobName)
+                items[i].searchBlob = true
+            }
+            items[i].searchText = nil
+            changed = true
+        }
+        return changed
     }
 
     @discardableResult
@@ -117,6 +137,7 @@ final class HistoryStore: ObservableObject {
             item.date = old.date
             item.pinned = old.pinned
             writeBlobs(clip, for: item)
+            writeSearchBlobIfNeeded(clip, for: &item)
             migrated.append(item)
         }
         items = migrated
@@ -132,6 +153,8 @@ final class HistoryStore: ObservableObject {
     // MARK: - Altas
 
     func add(_ clip: CapturedClip) {
+        // Algunas apps reescriben el portapapeles con lo mismo una y otra vez: si ya es el primero, no se toca nada.
+        if items.first?.contentHash == clip.hash { return }
         if let i = items.firstIndex(where: { $0.contentHash == clip.hash }) {
             var existing = items.remove(at: i)
             existing.date = Date()
@@ -140,8 +163,9 @@ final class HistoryStore: ObservableObject {
             scheduleSave()
             return
         }
-        let item = makeItem(from: clip)
+        var item = makeItem(from: clip)
         writeBlobs(clip, for: item)
+        writeSearchBlobIfNeeded(clip, for: &item)
         items.insert(item, at: 0)
         trim()
         scheduleSave()
@@ -154,7 +178,6 @@ final class HistoryStore: ObservableObject {
         item.sourceBundleID = clip.sourceBundleID
         item.contentHash = clip.hash
         item.totalBytes = clip.totalBytes
-        item.searchText = String(clip.plainText.prefix(20_000))
         switch clip.kind {
         case .image: item.title = "Imagen"
         default: item.title = TextUtil.oneLine(clip.plainText)
@@ -166,6 +189,35 @@ final class HistoryStore: ObservableObject {
             })
         }
         return item
+    }
+
+    private func writeSearchBlobIfNeeded(_ clip: CapturedClip, for item: inout ClipItem) {
+        guard clip.kind != .image, clip.plainText.count > Self.titleLimit else { return }
+        writeBlob(Data(clip.plainText.prefix(20_000).utf8), item: item.id, name: Self.searchBlobName)
+        item.searchBlob = true
+    }
+
+    /// Carga los textos de búsqueda largos (solo mientras el historial está abierto).
+    func loadSearchTexts(completion: @escaping ([UUID: String]) -> Void) {
+        let ids = items.filter { $0.searchBlob == true }.map(\.id)
+        guard !ids.isEmpty else { completion([:]); return }
+        if key == nil {
+            var result: [UUID: String] = [:]
+            for id in ids {
+                if let d = readBlob(item: id, name: Self.searchBlobName) { result[id] = String(decoding: d, as: UTF8.self) }
+            }
+            completion(result)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var result: [UUID: String] = [:]
+            for id in ids {
+                if let d = self.readBlob(item: id, name: Self.searchBlobName) {
+                    result[id] = String(decoding: d, as: UTF8.self)
+                }
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
     }
 
     // MARK: - Acciones
@@ -261,7 +313,7 @@ final class HistoryStore: ObservableObject {
         if let d = data(for: item, type: NSPasteboard.PasteboardType.string.rawValue) {
             return String(data: d, encoding: .utf8)
         }
-        return item.searchText.isEmpty ? nil : item.searchText
+        return item.title.isEmpty ? nil : item.title
     }
 
     func fileURLs(_ item: ClipItem) -> [URL] {
@@ -274,21 +326,21 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func image(_ item: ClipItem) -> NSImage? {
+    /// Datos de la imagen sin decodificar; las miniaturas se generan reducidas a partir de ellos.
+    func imageData(_ item: ClipItem) -> Data? {
         for type in [NSPasteboard.PasteboardType.png, .tiff] {
-            if let d = data(for: item, type: type.rawValue), let img = NSImage(data: d) { return img }
+            if let d = data(for: item, type: type.rawValue) { return d }
         }
         return nil
     }
 
-    /// Texto con formato para la vista previa: RTF, RTFD o HTML, en ese orden.
+    /// Texto con formato para la vista previa: RTF o RTFD. El HTML no se interpreta aquí porque
+    /// convertirlo carga WebKit en la app y esa memoria ya no se libera; se muestra como texto.
     func attributedText(_ item: ClipItem) -> NSAttributedString? {
         if let d = data(for: item, type: NSPasteboard.PasteboardType.rtf.rawValue),
            let s = NSAttributedString(rtf: d, documentAttributes: nil) { return s }
         if let d = data(for: item, type: NSPasteboard.PasteboardType.rtfd.rawValue),
            let s = NSAttributedString(rtfd: d, documentAttributes: nil) { return s }
-        if let d = data(for: item, type: NSPasteboard.PasteboardType.html.rawValue),
-           let s = NSAttributedString(html: d, documentAttributes: nil) { return s }
         return nil
     }
 

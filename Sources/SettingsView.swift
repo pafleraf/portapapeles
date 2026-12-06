@@ -4,12 +4,17 @@ import ServiceManagement
 import UniformTypeIdentifiers
 import Combine
 
-final class SettingsWindowController {
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let store: HistoryStore
 
     init(store: HistoryStore) {
         self.store = store
+    }
+
+    /// Al cerrar los Ajustes se libera la ventana entera; se vuelve a crear la próxima vez.
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.window = nil }
     }
 
     func show() {
@@ -21,6 +26,7 @@ final class SettingsWindowController {
             w.title = "Ajustes de Portapapeles"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.center()
             window = w
         }
@@ -99,6 +105,10 @@ struct SettingsView: View {
                 Picker("Tamaño máximo por elemento", selection: $settings.maxItemMB) {
                     ForEach(mbOptions, id: \.self) { Text("\($0) MB").tag($0) }
                 }
+                Toggle("Guardar solo formatos comunes", isOn: $settings.commonFormatsOnly)
+                Text("Guarda solo texto, texto con formato (RTF y HTML), imágenes en PNG y archivos. Ocupa menos y la app que copias trabaja menos, pero se pierden formatos propios de algunas apps: por ejemplo, una tabla de Word puede pegarse en PowerPoint como texto en lugar de como tabla.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Picker("Borrar automáticamente lo no fijado tras", selection: $settings.expiryHours) {
                     ForEach(expiryOptions.indices, id: \.self) { i in
                         Text(expiryOptions[i].label).tag(expiryOptions[i].hours)

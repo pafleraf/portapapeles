@@ -74,6 +74,11 @@ Pon nombre a un elemento (⌥R o clic derecho > Poner nombre) para tenerlo siemp
 - Pegar automáticamente, y si ↩ pega con o sin formato.
 - Número de elementos guardados, tamaño máximo por elemento y borrado automático de lo no fijado (1 hora a 30 días).
 - Apps ignoradas: lo que copies en ellas no se guarda. Vienen incluidos los gestores de contraseñas más comunes.
+- Guardar solo formatos comunes (desactivado por defecto): ocupa menos, pero puede perder formatos propios de algunas apps, como las tablas de Word al pegarlas en PowerPoint.
+
+## Consumo en segundo plano
+
+Con el historial cerrado, la app mantiene en memoria solo la lista con los títulos. La interfaz, las miniaturas, las vistas previas y el texto completo para buscar se cargan al abrir el historial y se liberan al cerrarlo. El portapapeles se revisa cada medio segundo mientras usas el Mac y cada dos segundos cuando llevas un minuto sin tocarlo, con margen para que macOS agrupe esos despertares.
 
 ## Privacidad
 

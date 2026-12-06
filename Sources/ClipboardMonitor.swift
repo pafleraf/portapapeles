@@ -6,7 +6,13 @@ final class ClipboardMonitor {
     private let settings: AppSettings
     private var lastChange: Int
     private var timer: Timer?
+    private var interval: TimeInterval = 0
     var paused = false
+
+    /// Cada cuánto se mira el portapapeles: rápido mientras usas el Mac, más espaciado si llevas un rato sin tocarlo.
+    private static let activeInterval: TimeInterval = 0.5
+    private static let idleInterval: TimeInterval = 2.0
+    private static let idleAfter: TimeInterval = 60
 
     /// Tipos que marcan contenido privado o temporal (contraseñas, etc.). No se guardan.
     private let privateTypes: Set<String> = [
@@ -36,6 +42,19 @@ final class ClipboardMonitor {
         NSPasteboard.PasteboardType.png.rawValue,
     ]
 
+    /// Formatos que se guardan con "solo formatos comunes" activado.
+    private let commonTypes: Set<String> = [
+        NSPasteboard.PasteboardType.string.rawValue,
+        NSPasteboard.PasteboardType.rtf.rawValue,
+        NSPasteboard.PasteboardType.rtfd.rawValue,
+        NSPasteboard.PasteboardType.html.rawValue,
+        NSPasteboard.PasteboardType.png.rawValue,
+        NSPasteboard.PasteboardType.tiff.rawValue,
+        NSPasteboard.PasteboardType.fileURL.rawValue,
+        NSPasteboard.PasteboardType.URL.rawValue,
+        "public.url-name",
+    ]
+
     init(store: HistoryStore, settings: AppSettings) {
         self.store = store
         self.settings = settings
@@ -43,9 +62,30 @@ final class ClipboardMonitor {
     }
 
     func start() {
-        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.check() }
+        schedule(Self.activeInterval)
+    }
+
+    private func schedule(_ seconds: TimeInterval) {
+        timer?.invalidate()
+        let t = Timer(timeInterval: seconds, repeats: true) { [weak self] _ in self?.check() }
+        // El margen deja que macOS agrupe este despertar con otros y ahorre batería.
+        t.tolerance = seconds * 0.5
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        interval = seconds
+    }
+
+    /// Segundos desde la última pulsación, clic, movimiento del ratón o desplazamiento.
+    private func secondsSinceLastInput() -> TimeInterval {
+        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .mouseMoved, .scrollWheel]
+        return types
+            .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }
+            .min() ?? 0
+    }
+
+    private func adjustInterval() {
+        let wanted = secondsSinceLastInput() > Self.idleAfter ? Self.idleInterval : Self.activeInterval
+        if wanted != interval { schedule(wanted) }
     }
 
     /// Se llama después de que la propia app escriba en el portapapeles, para no duplicar.
@@ -54,6 +94,7 @@ final class ClipboardMonitor {
     }
 
     private func check() {
+        adjustInterval()
         let pb = NSPasteboard.general
         guard pb.changeCount != lastChange else { return }
         lastChange = pb.changeCount
@@ -78,14 +119,27 @@ final class ClipboardMonitor {
         var total = 0
         for pbItem in pbItems {
             var entries: [(type: String, data: Data)] = []
-            for t in pbItem.types where !skippedTypes.contains(t.rawValue) {
+            // Con "solo formatos comunes" ni siquiera se piden los demás: así la otra app no tiene que generarlos.
+            let wanted = pbItem.types.filter { type in
+                !skippedTypes.contains(type.rawValue)
+                    && (!settings.commonFormatsOnly || commonTypes.contains(type.rawValue))
+            }
+            for t in wanted {
                 guard let d = pbItem.data(forType: t), !d.isEmpty else { continue }
                 entries.append((t.rawValue, d))
                 total += d.count
             }
+            if settings.commonFormatsOnly {
+                // La TIFF ocupa varias veces más que la PNG equivalente: se guarda solo la PNG.
+                entries = addPNGIfOnlyTiff(entries)
+                if entries.contains(where: { $0.type == NSPasteboard.PasteboardType.png.rawValue }) {
+                    entries.removeAll { $0.type == NSPasteboard.PasteboardType.tiff.rawValue }
+                }
+            }
             if !entries.isEmpty { items.append(entries) }
         }
         guard !items.isEmpty else { return nil }
+        total = items.joined().reduce(0) { $0 + $1.data.count }
 
         // Límite de tamaño: primero se quitan los formatos accesorios, luego todo menos el texto.
         let maxBytes = settings.maxItemMB * 1_048_576

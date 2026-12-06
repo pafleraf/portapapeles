@@ -27,10 +27,12 @@ struct ClipItem: Identifiable, Codable, Equatable {
     /// Nombre opcional para usarlo como fragmento ("Consentimiento biológico").
     var name: String?
     var kind: ClipKind = .text
-    /// Línea única para la lista.
+    /// Línea única para la lista (hasta 300 caracteres). Es lo único del texto que vive siempre en memoria.
     var title: String = ""
-    /// Hasta 20.000 caracteres de texto plano, para buscar.
-    var searchText: String = ""
+    /// Solo en historiales de la versión 2: se pasa a un archivo aparte al cargar.
+    var searchText: String?
+    /// true si el texto para buscar es más largo que el título y está en "search.bin".
+    var searchBlob: Bool?
     var sourceApp: String?
     var sourceBundleID: String?
     var contentHash: String = ""

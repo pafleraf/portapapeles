@@ -8,6 +8,8 @@ final class PanelState: ObservableObject {
     @Published var selection = 0
     /// Elementos marcados para pegarlos juntos, en el orden en que se marcaron.
     @Published var marked: [UUID] = []
+    /// Textos largos para buscar; solo se cargan mientras el historial está abierto.
+    @Published var searchTexts: [UUID: String] = [:]
     /// Última posición del ratón: si no cambia, el paso por encima de una fila es por desplazamiento, no por el ratón.
     var lastMouse: NSPoint = .zero
 }
@@ -57,7 +59,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
     }
 
-    var visibleItems: [ClipItem] { HistoryFilter.apply(store.items, query: state.query) }
+    var visibleItems: [ClipItem] { HistoryFilter.apply(store.items, query: state.query, texts: state.searchTexts) }
 
     func toggle() {
         panel.isVisible ? hide(activatePrevious: true) : show()
@@ -87,6 +89,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         installKeyMonitor()
+
+        if state.searchTexts.isEmpty {
+            store.loadSearchTexts { [weak self] texts in
+                guard let self, self.panel.isVisible else { return }
+                self.state.searchTexts = texts
+            }
+        }
     }
 
     func hide(activatePrevious: Bool) {
@@ -94,6 +103,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         isHiding = true
         removeKeyMonitor()
         panel.orderOut(nil)
+        // Al cerrar se libera todo lo que solo sirve con el historial abierto:
+        // la interfaz, las miniaturas, las vistas previas y los textos de búsqueda.
+        panel.contentView = nil
+        ThumbnailCache.clear()
+        PreviewCache.clear()
+        state.searchTexts = [:]
         isHiding = false
         if activatePrevious, let previousApp {
             if #available(macOS 14.0, *) { NSApp.yieldActivation(to: previousApp) }
@@ -260,13 +275,14 @@ final class PanelController: NSObject, NSWindowDelegate {
 
 enum HistoryFilter {
     /// Fijados primero, luego el resto en orden de uso. Busca en el nombre, el texto y la app de origen.
-    static func apply(_ items: [ClipItem], query: String) -> [ClipItem] {
+    static func apply(_ items: [ClipItem], query: String, texts: [UUID: String]) -> [ClipItem] {
         let ordered = items.filter { $0.pinned } + items.filter { !$0.pinned }
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return ordered }
         return ordered.filter {
             ($0.name ?? "").localizedCaseInsensitiveContains(q)
-                || $0.searchText.localizedCaseInsensitiveContains(q)
+                || $0.title.localizedCaseInsensitiveContains(q)
+                || (texts[$0.id] ?? "").localizedCaseInsensitiveContains(q)
                 || ($0.sourceApp ?? "").localizedCaseInsensitiveContains(q)
         }
     }

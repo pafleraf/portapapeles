@@ -20,6 +20,8 @@ final class AppSettings: ObservableObject {
     /// 0 = nunca caduca.
     @Published var expiryHours: Int { didSet { defaults.set(expiryHours, forKey: "expiryHours") } }
     @Published var maxItemMB: Int { didSet { defaults.set(maxItemMB, forKey: "maxItemMB") } }
+    /// Guardar solo texto, RTF, HTML, imagen y archivos (más ligero; puede perder formatos propios de algunas apps).
+    @Published var commonFormatsOnly: Bool { didSet { defaults.set(commonFormatsOnly, forKey: "commonFormatsOnly") } }
     @Published var ignoredApps: [IgnoredApp] {
         didSet { defaults.set(try? JSONEncoder().encode(ignoredApps), forKey: "ignoredApps") }
     }
@@ -43,6 +45,7 @@ final class AppSettings: ObservableObject {
         showPreview = d.object(forKey: "showPreview") as? Bool ?? true
         expiryHours = d.object(forKey: "expiryHours") as? Int ?? 0
         maxItemMB = d.object(forKey: "maxItemMB") as? Int ?? 20
+        commonFormatsOnly = d.object(forKey: "commonFormatsOnly") as? Bool ?? false
         if let data = d.data(forKey: "ignoredApps"),
            let apps = try? JSONDecoder().decode([IgnoredApp].self, from: data) {
             ignoredApps = apps

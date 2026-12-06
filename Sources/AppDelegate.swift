@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let settings = AppSettings.shared
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private var expiryTimer: Timer?
+    private var expiryObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -32,10 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settingsWindow.show()
         }
 
-        // Caducidad: se revisa cada minuto.
-        let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.store.purgeExpired() }
-        RunLoop.main.add(t, forMode: .common)
-        expiryTimer = t
+        // Caducidad: el temporizador solo existe si el borrado automático está activado.
+        expiryObserver = settings.$expiryHours.sink { [weak self] hours in
+            self?.configureExpiryTimer(hours: hours)
+        }
 
         if let problem = store.loadProblem {
             showAlert("Aviso sobre el historial", problem)
@@ -45,6 +47,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settings.autoPaste && !Paster.isTrusted {
             Paster.requestAccess()
         }
+    }
+
+    private func configureExpiryTimer(hours: Int) {
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        guard hours > 0 else { return }
+        let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.store.purgeExpired() }
+        t.tolerance = 20
+        RunLoop.main.add(t, forMode: .common)
+        expiryTimer = t
     }
 
     func applicationWillTerminate(_ notification: Notification) {

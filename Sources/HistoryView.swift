@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ImageIO
 
 struct HistoryView: View {
     @ObservedObject var store: HistoryStore
@@ -10,7 +11,7 @@ struct HistoryView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let items = HistoryFilter.apply(store.items, query: state.query)
+        let items = HistoryFilter.apply(store.items, query: state.query, texts: state.searchTexts)
         let selected: ClipItem? = items.indices.contains(state.selection) ? items[state.selection] : nil
 
         HStack(spacing: 0) {
@@ -169,7 +170,7 @@ struct RowView: View {
 
             switch item.kind {
             case .image:
-                if let image = ThumbnailCache.image(for: item, store: store) {
+                if let image = ThumbnailCache.image(for: item, store: store, maxPixels: 280) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
@@ -241,7 +242,7 @@ struct PreviewView: View {
     private func content(_ item: ClipItem) -> some View {
         switch item.kind {
         case .image:
-            if let image = ThumbnailCache.image(for: item, store: store) {
+            if let image = ThumbnailCache.image(for: item, store: store, maxPixels: 640) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
@@ -339,21 +340,38 @@ struct TextPreview: NSViewRepresentable {
 
 // MARK: - Cachés
 
+/// Miniaturas reducidas: nunca se decodifica la imagen a tamaño completo.
 enum ThumbnailCache {
-    private static let cache = NSCache<NSString, NSImage>()
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 80
+        return c
+    }()
 
-    static func image(for item: ClipItem, store: HistoryStore) -> NSImage? {
-        let key = item.id.uuidString as NSString
+    static func image(for item: ClipItem, store: HistoryStore, maxPixels: Int) -> NSImage? {
+        let key = "\(item.id.uuidString)-\(maxPixels)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        guard let image = store.image(item) else { return nil }
+        guard let data = store.imageData(item),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        // Tamaño en puntos para pantallas Retina (2 píxeles por punto).
+        let image = NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
         cache.setObject(image, forKey: key)
         return image
     }
 
     static func forget(_ id: UUID) {
-        cache.removeObject(forKey: id.uuidString as NSString)
+        // Las claves llevan el tamaño; al vaciar al cerrar el panel desaparecen todas.
         PreviewCache.forget(id)
     }
+
+    static func clear() { cache.removeAllObjects() }
 }
 
 enum PreviewCache {
@@ -370,7 +388,7 @@ enum PreviewCache {
                 ? rich.attributedSubstring(from: NSRange(location: 0, length: maxCharacters))
                 : rich
         } else {
-            let plain = String((store.fullPlainText(item) ?? item.searchText).prefix(maxCharacters))
+            let plain = String((store.fullPlainText(item) ?? item.title).prefix(maxCharacters))
             result = NSAttributedString(string: plain, attributes: [
                 .font: NSFont.systemFont(ofSize: 13),
                 .foregroundColor: NSColor.labelColor,
@@ -383,6 +401,8 @@ enum PreviewCache {
     static func forget(_ id: UUID) {
         cache.removeObject(forKey: id.uuidString as NSString)
     }
+
+    static func clear() { cache.removeAllObjects() }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
