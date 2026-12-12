@@ -6,7 +6,7 @@ struct HistoryView: View {
     @ObservedObject var store: HistoryStore
     @ObservedObject var state: PanelState
     @ObservedObject var settings: AppSettings
-    let onChoose: (ClipItem, PanelController.ChooseMode) -> Void
+    let onChoose: (ClipItem, DeliveryMode) -> Void
     let onRename: (ClipItem) -> Void
     @FocusState private var searchFocused: Bool
 
