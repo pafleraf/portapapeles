@@ -3,7 +3,10 @@ import Combine
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let settings = AppSettings.shared
-    lazy var store = HistoryStore(settings: settings)
+    lazy var store: HistoryStore = {
+        let made = makeHistoryStorage()
+        return HistoryStore(settings: settings, storage: made.storage, startupProblem: made.problem)
+    }()
     lazy var monitor = ClipboardMonitor(store: store, settings: settings)
     lazy var panel = PanelController(store: store, monitor: monitor, settings: settings)
     lazy var settingsWindow = SettingsWindowController(store: store)

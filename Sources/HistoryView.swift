@@ -366,11 +366,6 @@ enum ThumbnailCache {
         return image
     }
 
-    static func forget(_ id: UUID) {
-        // Las claves llevan el tamaño; al vaciar al cerrar el panel desaparecen todas.
-        PreviewCache.forget(id)
-    }
-
     static func clear() { cache.removeAllObjects() }
 }
 
@@ -396,10 +391,6 @@ enum PreviewCache {
         }
         cache.setObject(result, forKey: key)
         return result
-    }
-
-    static func forget(_ id: UUID) {
-        cache.removeObject(forKey: id.uuidString as NSString)
     }
 
     static func clear() { cache.removeAllObjects() }

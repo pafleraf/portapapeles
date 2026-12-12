@@ -9,8 +9,8 @@ struct IgnoredApp: Codable, Hashable, Identifiable {
 
 /// Preferencias de la app, guardadas en UserDefaults.
 final class AppSettings: ObservableObject {
-    static let shared = AppSettings()
-    private let defaults = UserDefaults.standard
+    static let shared = AppSettings(defaults: .standard)
+    private let defaults: UserDefaults
 
     @Published var maxItems: Int { didSet { defaults.set(maxItems, forKey: "maxItems") } }
     @Published var autoPaste: Bool { didSet { defaults.set(autoPaste, forKey: "autoPaste") } }
@@ -37,8 +37,10 @@ final class AppSettings: ObservableObject {
         IgnoredApp(bundleID: "com.bitwarden.desktop", name: "Bitwarden"),
     ]
 
-    private init() {
-        let d = UserDefaults.standard
+    /// `defaults` distinto de `.standard` solo en las pruebas, para no tocar los ajustes reales.
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        let d = defaults
         maxItems = d.object(forKey: "maxItems") as? Int ?? 200
         autoPaste = d.object(forKey: "autoPaste") as? Bool ?? true
         pasteFormatted = d.object(forKey: "pasteFormatted") as? Bool ?? true

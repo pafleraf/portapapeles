@@ -186,7 +186,7 @@ final class ClipboardMonitor {
                             plainText: plainText,
                             sourceApp: app?.localizedName,
                             sourceBundleID: app?.bundleIdentifier,
-                            hash: HistoryStore.hash(of: items),
+                            hash: CapturedClip.hash(of: items),
                             totalBytes: total)
     }
 
