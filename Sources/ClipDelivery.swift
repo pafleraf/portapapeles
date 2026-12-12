@@ -40,17 +40,20 @@ final class ClipDelivery {
         self.ownWrite = ownWrite
     }
 
-    /// Con `marked` no vacío se pegan todos juntos, como texto, uno por línea y en el orden marcado.
+    /// Con `marked` no vacío se pegan todos juntos, uno por línea y en el orden marcado (las imágenes se omiten),
+    /// y suben al principio del historial en ese mismo orden.
     /// `closePanel(true)` cierra el panel y devuelve el foco a la app de destino.
     func deliver(_ item: ClipItem, marked: [ClipItem], mode: DeliveryMode,
                  to target: NSRunningApplication?,
                  closePanel: (_ reactivateTarget: Bool) -> Void) {
+        let formatted = mode == .pasteAlternate ? !settings.pasteFormatted : settings.pasteFormatted
         let ok: Bool
         if !marked.isEmpty {
-            let text = marked.compactMap { history.fullPlainText($0) }.joined(separator: "\n")
-            ok = !text.isEmpty && system.write(text: text)
+            let pasted = marked.filter { $0.kind != .image }
+            ok = writeJoined(pasted, formatted: formatted)
+            // El primero marcado queda arriba del todo.
+            if ok { for m in pasted.reversed() { history.bump(m) } }
         } else {
-            let formatted = mode == .pasteAlternate ? !settings.pasteFormatted : settings.pasteFormatted
             ok = write(item, formatted: formatted)
             history.bump(item)
         }
@@ -74,6 +77,31 @@ final class ClipDelivery {
             return system.write(text: text)
         }
         return system.write(history.contents(of: item))
+    }
+
+    /// Varios elementos uno por línea. Con formato y si alguno lo tiene, se juntan como RTF
+    /// conservando el de cada uno (el HTML no se interpreta: se toma su texto); si no, como texto.
+    private func writeJoined(_ items: [ClipItem], formatted: Bool) -> Bool {
+        let texts = items.compactMap { item in history.fullPlainText(item).map { (item, $0) } }
+        guard !texts.isEmpty else { return false }
+        let plain = texts.map(\.1).joined(separator: "\n")
+        guard formatted, items.contains(where: { $0.kind == .richText }) else {
+            return system.write(text: plain)
+        }
+        let joined = NSMutableAttributedString()
+        let plainAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13)]
+        for (i, (item, text)) in texts.enumerated() {
+            if i > 0 { joined.append(NSAttributedString(string: "\n", attributes: plainAttributes)) }
+            joined.append(item.kind == .richText ? (history.attributedText(item)
+                ?? NSAttributedString(string: text, attributes: plainAttributes))
+                : NSAttributedString(string: text, attributes: plainAttributes))
+        }
+        let range = NSRange(location: 0, length: joined.length)
+        guard let rtf = try? joined.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) else {
+            return system.write(text: plain)
+        }
+        return system.write([[(type: NSPasteboard.PasteboardType.rtf.rawValue, data: rtf),
+                              (type: NSPasteboard.PasteboardType.string.rawValue, data: Data(plain.utf8))]])
     }
 }
 
