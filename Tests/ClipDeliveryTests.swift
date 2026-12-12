@@ -137,17 +137,85 @@ final class ClipDeliveryTests: XCTestCase {
         XCTAssertFalse(system.log.contains("aviso de permiso"))
     }
 
-    // 7
-    func testMarkedItemsArePastedTogetherInMarkedOrderAndStayWhereTheyAre() {
-        let uno = add(.text, [(string, Data("uno".utf8))], plain: "uno")
-        let dos = add(.text, [(string, Data("dos".utf8))], plain: "dos")
-        let tres = add(.text, [(string, Data("tres".utf8))], plain: "tres")
-        let before = history.items.map(\.id)
-        deliver(tres, marked: [uno, tres], .pasteAlternate)
+    // 7 — elementos marcados
+    private func textItem(_ t: String) -> ClipItem { add(.text, [(string, Data(t.utf8))], plain: t) }
+
+    private func writtenRTFText() -> String? {
+        guard let rtfData = system.writtenItems?.first?.first(where: { $0.type == rtf })?.data else { return nil }
+        return NSAttributedString(rtf: rtfData, documentAttributes: nil)?.string
+    }
+
+    func testMarkedTextsArePastedTogetherInMarkedOrder() {
+        let uno = textItem("uno")
+        _ = textItem("dos")
+        let tres = textItem("tres")
+        deliver(tres, marked: [uno, tres], .pasteDefault)
         XCTAssertEqual(system.writtenText, "uno\ntres")
-        XCTAssertEqual(history.items.map(\.id), before)
         XCTAssertEqual(system.log.last, "pegar")
-        _ = dos
+    }
+
+    func testMarkedItemsMoveToTheTopInMarkedOrder() {
+        let uno = textItem("uno")
+        let dos = textItem("dos")
+        let tres = textItem("tres")
+        let cuatro = textItem("cuatro")
+        deliver(dos, marked: [dos, uno, tres], .pasteDefault)
+        XCTAssertEqual(history.items.map(\.id), [dos.id, uno.id, tres.id, cuatro.id])
+    }
+
+    func testMarkedWithFormatJoinsAsRTFKeepingTheText() {
+        let rich = richItem()
+        let plain = textItem("adiós")
+        deliver(rich, marked: [rich, plain], .pasteDefault)
+        let types = system.writtenItems?.first?.map(\.type)
+        XCTAssertEqual(types, [rtf, string])
+        XCTAssertEqual(String(decoding: system.writtenItems!.first![1].data, as: UTF8.self), "hola\nadiós")
+        XCTAssertEqual(writtenRTFText(), "hola\nadiós")
+    }
+
+    func testShiftEnterWithMarkedPastesWithoutFormat() {
+        let rich = richItem()
+        let plain = textItem("adiós")
+        deliver(rich, marked: [rich, plain], .pasteAlternate)
+        XCTAssertEqual(system.writtenText, "hola\nadiós")
+        XCTAssertNil(system.writtenItems)
+    }
+
+    func testShiftEnterWithMarkedPastesWithFormatWhenTheSettingIsReversed() {
+        settings.pasteFormatted = false
+        let rich = richItem()
+        let plain = textItem("adiós")
+        deliver(rich, marked: [rich, plain], .pasteDefault)
+        XCTAssertEqual(system.writtenText, "hola\nadiós")
+        system.writtenText = nil
+        deliver(rich, marked: [rich, plain], .pasteAlternate)
+        XCTAssertEqual(writtenRTFText(), "hola\nadiós")
+    }
+
+    func testMarkedWithoutAnyFormatStaysPlainText() {
+        let uno = textItem("uno")
+        let dos = textItem("dos")
+        deliver(uno, marked: [uno, dos], .pasteDefault)
+        XCTAssertEqual(system.writtenText, "uno\ndos")
+        XCTAssertNil(system.writtenItems)
+    }
+
+    func testMarkedImagesAreLeftOutAndDoNotMove() {
+        let uno = textItem("uno")
+        let image = add(.image, [(png, Data([0x89]))], plain: "")
+        let dos = textItem("dos")
+        deliver(uno, marked: [uno, image, dos], .pasteDefault)
+        XCTAssertEqual(system.writtenText, "uno\ndos")
+        XCTAssertEqual(history.items.map(\.id), [uno.id, dos.id, image.id])
+    }
+
+    func testOnlyImagesMarkedBeepsAndNothingMoves() {
+        let image = add(.image, [(png, Data([0x89]))], plain: "")
+        let image2 = add(.image, [(png, Data([0x50]))], plain: "")
+        let before = history.items.map(\.id)
+        deliver(image, marked: [image, image2], .pasteDefault)
+        XCTAssertEqual(system.log, ["avisar al vigilante", "pitido"])
+        XCTAssertEqual(history.items.map(\.id), before)
     }
 
     func testASingleItemMovesToTheTop() {
@@ -162,13 +230,5 @@ final class ClipDeliveryTests: XCTestCase {
         system.writeSucceeds = false
         deliver(richItem(), .pasteDefault)
         XCTAssertEqual(system.log, ["escribir formatos", "avisar al vigilante", "pitido"])
-    }
-
-    /// Comportamiento actual (no necesariamente el deseado): las imágenes marcadas se pegan como su título.
-    func testMarkedImagesArePastedAsTheirTitle() {
-        let image = add(.image, [(png, Data([0x89]))], plain: "")
-        let image2 = add(.image, [(png, Data([0x50]))], plain: "")
-        deliver(image, marked: [image, image2], .pasteDefault)
-        XCTAssertEqual(system.writtenText, "Imagen\nImagen")
     }
 }
