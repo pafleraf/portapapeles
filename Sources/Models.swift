@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Qué tipo de contenido es, para el icono y la vista previa.
 enum ClipKind: String, Codable {
@@ -42,6 +43,40 @@ struct ClipItem: Identifiable, Codable, Equatable {
     var hasFormat: Bool { kind == .richText }
 
     var allTypes: [String] { pasteboardItems.flatMap { $0.types.map(\.type) } }
+
+    /// Por debajo de esta longitud el título ya contiene todo el texto y no hace falta archivo de búsqueda.
+    static let titleLimit = 300
+    /// Contenido con el texto largo para buscar (solo si supera `titleLimit`).
+    static let searchContentName = "search.bin"
+
+    /// Crea el elemento de una copia capturada y la lista de contenidos que hay que guardar para él.
+    static func make(from clip: CapturedClip) -> (item: ClipItem, contents: [(name: String, data: Data)]) {
+        var item = ClipItem()
+        item.kind = clip.kind
+        item.sourceApp = clip.sourceApp
+        item.sourceBundleID = clip.sourceBundleID
+        item.contentHash = clip.hash
+        item.totalBytes = clip.totalBytes
+        switch clip.kind {
+        case .image: item.title = "Imagen"
+        default: item.title = TextUtil.oneLine(clip.plainText, limit: titleLimit)
+        }
+        if item.title.isEmpty { item.title = "(sin texto)" }
+
+        var contents: [(name: String, data: Data)] = []
+        item.pasteboardItems = clip.items.enumerated().map { i, entries in
+            StoredPasteboardItem(types: entries.enumerated().map { j, entry in
+                let name = "\(i)-\(j).bin"
+                contents.append((name, entry.data))
+                return StoredType(type: entry.type, blob: name, size: entry.data.count)
+            })
+        }
+        if clip.kind != .image, clip.plainText.count > titleLimit {
+            contents.append((searchContentName, Data(clip.plainText.prefix(20_000).utf8)))
+            item.searchBlob = true
+        }
+        return (item, contents)
+    }
 }
 
 /// Archivo del historial (cifrado en disco). La versión permite cambiar el formato sin perder datos.
@@ -69,6 +104,18 @@ struct CapturedClip {
     var sourceBundleID: String?
     var hash: String
     var totalBytes: Int
+
+    /// Huella del contenido, para no guardar dos veces lo mismo.
+    static func hash(of items: [[(type: String, data: Data)]]) -> String {
+        var hasher = SHA256()
+        for entries in items {
+            for entry in entries.sorted(by: { $0.type < $1.type }) {
+                hasher.update(data: Data(entry.type.utf8))
+                hasher.update(data: entry.data)
+            }
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 enum TextUtil {

@@ -116,8 +116,10 @@ struct SettingsView: View {
                 }
                 HStack {
                     Button("Borrar historial…") { confirmClear() }
-                    Button("Mostrar carpeta de datos") {
-                        NSWorkspace.shared.activateFileViewerSelecting([store.folder])
+                    if let folder = store.dataFolder {
+                        Button("Mostrar carpeta de datos") {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        }
                     }
                 }
             }
