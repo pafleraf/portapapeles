@@ -188,38 +188,13 @@ final class HistoryStore: ObservableObject {
         return nil
     }
 
-    // MARK: - Escribir en el portapapeles
-
-    /// Pone el elemento en el portapapeles. Con `formatted` false, solo el texto plano.
-    @discardableResult
-    func writeToPasteboard(_ item: ClipItem, formatted: Bool) -> Bool {
-        let pb = NSPasteboard.general
-        if !formatted, item.kind == .text || item.kind == .richText, let text = fullPlainText(item) {
-            pb.clearContents()
-            return pb.setString(text, forType: .string)
-        }
-        var objects: [NSPasteboardItem] = []
-        for stored in item.pasteboardItems {
-            let pbItem = NSPasteboardItem()
-            for t in stored.types {
-                if let d = storage.read(item: item.id, name: t.blob) {
-                    pbItem.setData(d, forType: NSPasteboard.PasteboardType(t.type))
-                }
+    /// Todos los formatos guardados del elemento, uno por cada elemento del portapapeles original.
+    func contents(of item: ClipItem) -> [[(type: String, data: Data)]] {
+        item.pasteboardItems.map { stored in
+            stored.types.compactMap { t in
+                storage.read(item: item.id, name: t.blob).map { (type: t.type, data: $0) }
             }
-            objects.append(pbItem)
         }
-        pb.clearContents()
-        return pb.writeObjects(objects)
-    }
-
-    /// Varios elementos seguidos, uno por línea, como texto plano.
-    @discardableResult
-    func writeToPasteboard(joined items: [ClipItem]) -> Bool {
-        let text = items.compactMap { fullPlainText($0) }.joined(separator: "\n")
-        guard !text.isEmpty else { return false }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        return pb.setString(text, forType: .string)
     }
 
     // MARK: - Guardado

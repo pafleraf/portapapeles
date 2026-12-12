@@ -22,8 +22,8 @@ final class KeyPanel: NSPanel {
 
 final class PanelController: NSObject, NSWindowDelegate {
     private let store: HistoryStore
-    private let monitor: ClipboardMonitor
     private let settings: AppSettings
+    private let delivery: ClipDelivery
     let state = PanelState()
     var openSettings: (() -> Void)?
 
@@ -42,8 +42,9 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     init(store: HistoryStore, monitor: ClipboardMonitor, settings: AppSettings) {
         self.store = store
-        self.monitor = monitor
         self.settings = settings
+        delivery = ClipDelivery(history: store, settings: settings, system: SystemDelivery(),
+                                ownWrite: { [weak monitor] in monitor?.ignoreCurrentChange() })
         panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.listWidth, height: Self.height),
                          styleMask: [.borderless],
                          backing: .buffered,
@@ -122,37 +123,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - Elegir
 
-    enum ChooseMode {
-        case pasteDefault     // ↩
-        case pasteAlternate   // ⇧↩: lo contrario del ajuste (con/sin formato)
-        case copyOnly         // ⌥↩
-    }
-
-    private func choose(_ item: ClipItem, mode: ChooseMode) {
-        // Si hay elementos marcados, se pegan todos juntos.
+    private func choose(_ item: ClipItem, mode: DeliveryMode) {
         let marked = state.marked.compactMap { id in store.items.first { $0.id == id } }
-        let ok: Bool
-        if !marked.isEmpty {
-            ok = store.writeToPasteboard(joined: marked)
-        } else {
-            let formatted = mode == .pasteAlternate ? !settings.pasteFormatted : settings.pasteFormatted
-            ok = store.writeToPasteboard(item, formatted: formatted)
-            store.bump(item)
+        delivery.deliver(item, marked: marked, mode: mode, to: previousApp) { [weak self] reactivate in
+            self?.hide(activatePrevious: reactivate)
         }
-        monitor.ignoreCurrentChange()
-        guard ok else { NSSound.beep(); return }
-
-        let target = previousApp
-        let shouldPaste = mode != .copyOnly && settings.autoPaste
-
-        if shouldPaste && !Paster.isTrusted {
-            hide(activatePrevious: false)
-            Paster.showPermissionAlert()
-            target?.activate(options: [])
-            return
-        }
-        hide(activatePrevious: !shouldPaste)
-        if shouldPaste { Paster.paste(into: target) }
     }
 
     private func toggleMark(_ item: ClipItem) {
@@ -215,7 +190,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             return true
         case 36, 76: // ↩
             if let selected {
-                let mode: ChooseMode = flags.contains(.option) ? .copyOnly
+                let mode: DeliveryMode = flags.contains(.option) ? .copyOnly
                     : flags.contains(.shift) ? .pasteAlternate : .pasteDefault
                 choose(selected, mode: mode)
             }

@@ -10,6 +10,8 @@
 
 **Vigilante**: mira cada poco si el portapapeles ha cambiado y, si no está en pausa, pasa la copia a la captura (`ClipboardMonitor`). Solo decide cuándo mirar, no qué se guarda.
 
+**Entrega**: pone en el portapapeles lo elegido en el panel y, si toca, lo pega en la app donde estabas (`ClipDelivery`). Decide con o sin formato según la tecla y el ajuste, junta los elementos marcados y sigue siempre el mismo orden: escribir, avisar al vigilante, cerrar el panel y pegar. Lo que necesita de macOS va por `DeliverySystem` (adaptador real: `SystemDelivery`).
+
 **Contenido**: los datos de un tipo concreto de un elemento (texto, RTF, PNG…), más el texto largo para buscar (`search.bin`). Cada uno tiene un nombre dentro de su elemento.
 
 **Almacén del historial**: donde se guardan el índice (la lista de elementos) y los contenidos. En el código, el protocolo `HistoryStorage`, con dos adaptadores:
