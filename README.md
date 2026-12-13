@@ -52,7 +52,7 @@ La primera vez, el script crea en tu Llavero un certificado llamado "Portapapele
 | ⇧↩ | Pegar al revés: sin formato, o con formato |
 | ⌥↩ | Solo copiar, sin pegar |
 | ⌘1 … ⌘9 | Pegar directamente ese elemento |
-| ⇥ o ⌘clic | Marcar varios elementos; ↩ los pega juntos, uno por línea |
+| ⇥ o ⌘clic | Marcar varios elementos; ↩ y ⇧↩ los pegan juntos, uno por línea y en el orden marcado (las imágenes se omiten) |
 | ⌥R | Poner nombre (se convierte en fragmento fijado) |
 | ⌥P | Fijar o desfijar |
 | ⌥⌫ | Borrar el elemento |
@@ -89,15 +89,26 @@ Con el historial cerrado, la app mantiene en memoria solo la lista con los títu
 
 ## Publicar una versión
 
-Al publicar una versión nueva en la página Releases de GitHub (o al subir una etiqueta como `v2.1`), GitHub compila la app para Apple Silicon e Intel y la publica en Releases.
+Al publicar una versión nueva en la página Releases de GitHub (o al subir una etiqueta como `v2.2`), GitHub compila la app para Apple Silicon e Intel y la publica en Releases.
+
+## Pruebas
+
+```
+swift test
+```
+
+Necesita Xcode (no basta con las herramientas de línea de comandos). `Package.swift` existe solo para las pruebas; la app se sigue compilando con `compilar.sh`. GitHub las ejecuta en cada push a `main` y en cada pull request. El vocabulario del proyecto está en `CONTEXT.md`.
 
 ## Estructura
 
 | Archivo | Qué hace |
 |---|---|
 | `Sources/AppDelegate.swift` | Icono de la barra de menús, menú y arranque |
-| `Sources/ClipboardMonitor.swift` | Vigila el portapapeles y captura todos los formatos |
-| `Sources/HistoryStore.swift` | Historial, guardado cifrado, migración y límites |
+| `Sources/ClipboardMonitor.swift` | Vigila si el portapapeles ha cambiado |
+| `Sources/ClipCapture.swift` | Decide qué se guarda de cada copia: formatos, tamaño, contraseñas, apps ignoradas |
+| `Sources/HistoryStore.swift` | Historial: duplicados, fijados, límite y caducidad |
+| `Sources/HistoryStorage.swift` | Guardado del historial: disco cifrado (con migraciones) o memoria |
+| `Sources/ClipDelivery.swift` | Pone lo elegido en el portapapeles y lo pega |
 | `Sources/Vault.swift` | Cifrado y clave en el Llavero |
 | `Sources/Models.swift` | Estructuras de datos |
 | `Sources/AppSettings.swift` | Preferencias |
@@ -106,3 +117,4 @@ Al publicar una versión nueva en la página Releases de GitHub (o al subir una 
 | `Sources/SettingsView.swift` | Ventana de ajustes y grabador de atajos |
 | `Sources/HotKey.swift` | Atajo global |
 | `Sources/Paster.swift` | Devuelve el foco y simula ⌘V |
+| `Tests/` | Pruebas (`swift test`) |
